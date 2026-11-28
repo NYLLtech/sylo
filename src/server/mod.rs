@@ -1,7 +1,10 @@
 mod incoming;
 mod outgoing;
+mod params;
+mod results;
 mod server;
 mod utils;
+mod workspace;
 
 use crate::server::{
     incoming::IncomingMessage,
@@ -21,6 +24,7 @@ use crate::server::outgoing::{OutgoingResponse, ResponseError};
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
+const INVALID_PARAMS: i64 = -32602;
 const SERVER_NOT_INITIALIZED: i64 = -32002;
 
 fn try_parsing_message(
@@ -42,7 +46,7 @@ fn try_parsing_message(
     })
 }
 
-fn do_server(path: PathBuf) -> io::Result<i32> {
+fn do_server(_path: PathBuf) -> io::Result<i32> {
     let mut standard_input: BufReader<io::StdinLock> = BufReader::new(io::stdin().lock());
     let mut standard_output: io::StdoutLock = io::stdout().lock();
     let mut server: Server = Server::new();

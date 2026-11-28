@@ -1,6 +1,8 @@
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::server::INVALID_PARAMS;
+
 #[derive(Debug, Serialize)]
 pub struct ResponseError {
     code: i64,
@@ -15,6 +17,16 @@ impl ResponseError {
         Self {
             code,
             message: message.into(),
+            data: None,
+        }
+    }
+}
+
+impl From<serde_json::Error> for ResponseError {
+    fn from(error: serde_json::Error) -> Self {
+        Self {
+            code: INVALID_PARAMS,
+            message: error.to_string(),
             data: None,
         }
     }

@@ -1,4 +1,9 @@
-use crate::server::{INVALID_REQUEST, METHOD_NOT_FOUND, SERVER_NOT_INITIALIZED};
+use std::collections::HashMap;
+
+use crate::server::{
+    INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, SERVER_NOT_INITIALIZED, params::*,
+    results::*, workspace::Workspace,
+};
 
 use serde_json::{Value, json};
 
@@ -13,12 +18,16 @@ enum LifecycleState {
 
 pub struct Server {
     lifecycle_state: LifecycleState,
+    workspaces: HashMap<u64, Workspace>,
+    next_workspace_id: u64,
 }
 
 impl Server {
     pub fn new() -> Self {
         Self {
             lifecycle_state: LifecycleState::Uninitialized,
+            workspaces: HashMap::new(),
+            next_workspace_id: 0,
         }
     }
 
@@ -32,8 +41,14 @@ impl Server {
             (LifecycleState::Uninitialized, "initialize") => {
                 self.lifecycle_state = LifecycleState::Running;
 
-                // TODO: Send capabilities.
-                Ok(json!({ "capabilities": {} }))
+                Ok(serde_json::to_value(InitializeResult {
+                    version: 0,
+                    server_info: ServerInfo {
+                        name: "Sylo".to_string(),
+                        version: env!("CARGO_PKG_VERSION").to_string(),
+                    },
+                })
+                .unwrap())
             }
 
             (LifecycleState::Uninitialized, _) => Err(ResponseError::new(
@@ -72,12 +87,50 @@ impl Server {
         }
     }
 
+    pub fn workspace_open(&mut self, parameters: Value) -> Result<Value, ResponseError> {
+        let parameters: WorkspaceOpenParams = serde_json::from_value(parameters)?;
+
+        let workspace_id: u64 = self.next_workspace_id;
+        let root: String = parameters.path.clone();
+
+        let workspace: Workspace = Workspace::new(parameters.path);
+
+        let version: u32 = workspace.manifest.version;
+
+        self.workspaces.insert(workspace_id, workspace);
+
+        self.next_workspace_id += 1;
+
+        Ok(serde_json::to_value(WorkspaceOpenResult {
+            workspace_id,
+            root,
+            version,
+        })
+        .unwrap())
+    }
+
+    pub fn workspace_close(&mut self, parameters: Value) -> Result<Value, ResponseError> {
+        let parameters: WorkspaceCloseParams = serde_json::from_value(parameters)?;
+
+        let workspace: Workspace = match self.workspaces.remove(&parameters.id) {
+            Some(workspace) => workspace,
+            None => return Err(ResponseError::new(INVALID_PARAMS, "invalid workspace ID.")),
+        };
+
+        workspace.write();
+
+        Ok(json!(null))
+    }
+
     pub fn handle_method(
         &mut self,
         method: &str,
-        _parameters: Value,
+        parameters: Value,
     ) -> Result<Value, ResponseError> {
         match method {
+            "workspace/open" => self.workspace_open(parameters),
+            "workspace/close" => self.workspace_close(parameters),
+
             // TODO: Methods
             "ping" => Ok(json!("pong")),
 
