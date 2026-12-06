@@ -1,4 +1,8 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    path::PathBuf,
+    str::FromStr,
+};
 
 use crate::{
     index::File,
@@ -92,12 +96,27 @@ impl Server {
 
     pub fn workspace_open(&mut self, parameters: Value) -> Result<Value, ResponseError> {
         let parameters: WorkspaceOpenParams = serde_json::from_value(parameters)?;
+        let mut root: PathBuf = PathBuf::from(&parameters.path);
+
+        if let Ok(canonical_root) = root.canonicalize() {
+            root = canonical_root;
+        }
+
+        for (id, workspace) in &self.workspaces {
+            if workspace.root != root {
+                continue;
+            }
+
+            return Ok(serde_json::to_value(WorkspaceOpenResult {
+                workspace_id: *id,
+                root,
+                version: workspace.manifest.version,
+            })
+            .unwrap());
+        }
 
         let workspace_id: u64 = self.next_workspace_id;
-        let root: String = parameters.path.clone();
-
-        let workspace: Workspace = Workspace::new(parameters.path);
-
+        let workspace: Workspace = Workspace::new(&root);
         let version: u32 = workspace.manifest.version;
 
         self.workspaces.insert(workspace_id, workspace);

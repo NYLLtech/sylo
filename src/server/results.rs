@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -19,6 +21,6 @@ pub struct WorkspaceOpenResult {
     #[serde(rename = "workspaceId")]
     pub workspace_id: u64,
 
-    pub root: String,
+    pub root: PathBuf,
     pub version: u32,
 }
