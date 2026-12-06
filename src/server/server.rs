@@ -1,8 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::server::{
-    INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, SERVER_NOT_INITIALIZED, params::*,
-    results::*, workspace::Workspace,
+use crate::{
+    index::File,
+    server::{
+        FILE_NOT_FOUND, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, SERVER_NOT_INITIALIZED,
+        params::*, results::*, workspace::Workspace,
+    },
 };
 
 use serde_json::{Value, json};
@@ -122,6 +125,38 @@ impl Server {
         Ok(json!(null))
     }
 
+    fn workspace_from_id(&mut self, id: u64) -> Result<&Workspace, ResponseError> {
+        match self.workspaces.get(&id) {
+            Some(workspace) => Ok(workspace),
+            None => Err(ResponseError::new(INVALID_PARAMS, "invalid workspace ID.")),
+        }
+    }
+
+    pub fn files_list(&mut self, parameters: Value) -> Result<Value, ResponseError> {
+        let parameters: FilesListParams = serde_json::from_value(parameters)?;
+        let workspace: &Workspace = self.workspace_from_id(parameters.workspace_id)?;
+
+        let files_list: Vec<File> = workspace.index.to_file_vec(&parameters.tags);
+
+        Ok(serde_json::to_value(files_list).unwrap())
+    }
+
+    pub fn files_get(&mut self, parameters: Value) -> Result<Value, ResponseError> {
+        let parameters: FilesGetParams = serde_json::from_value(parameters)?;
+        let workspace: &Workspace = self.workspace_from_id(parameters.workspace_id)?;
+
+        let tags: Vec<String> = match workspace.index.files.get(&parameters.name) {
+            Some(tags) => tags.clone(),
+            None => return Err(ResponseError::new(FILE_NOT_FOUND, "file not found.")),
+        };
+
+        Ok(serde_json::to_value(File {
+            name: parameters.name,
+            tags,
+        })
+        .unwrap())
+    }
+
     pub fn handle_method(
         &mut self,
         method: &str,
@@ -130,6 +165,8 @@ impl Server {
         match method {
             "workspace/open" => self.workspace_open(parameters),
             "workspace/close" => self.workspace_close(parameters),
+            "files/list" => self.files_list(parameters),
+            "files/get" => self.files_get(parameters),
 
             // TODO: Methods
             "ping" => Ok(json!("pong")),
