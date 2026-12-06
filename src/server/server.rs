@@ -176,6 +176,15 @@ impl Server {
         .unwrap())
     }
 
+    pub fn files_match(&mut self, parameters: Value) -> Result<Value, ResponseError> {
+        let parameters: FilesMatchParams = serde_json::from_value(parameters)?;
+        let workspace: &Workspace = self.workspace_from_id(parameters.workspace_id)?;
+
+        let files_list: Vec<File> = workspace.index.match_files(&parameters.pattern);
+
+        Ok(serde_json::to_value(files_list).unwrap())
+    }
+
     pub fn handle_method(
         &mut self,
         method: &str,
@@ -186,6 +195,7 @@ impl Server {
             "workspace/close" => self.workspace_close(parameters),
             "files/list" => self.files_list(parameters),
             "files/get" => self.files_get(parameters),
+            "files/match" => self.files_match(parameters),
 
             // TODO: Methods
             "ping" => Ok(json!("pong")),

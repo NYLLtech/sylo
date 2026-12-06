@@ -25,3 +25,11 @@ pub struct FilesGetParams {
 
     pub name: String,
 }
+
+#[derive(Debug, Deserialize)]
+pub struct FilesMatchParams {
+    #[serde(rename = "workspaceId")]
+    pub workspace_id: u64,
+
+    pub pattern: String,
+}

@@ -1,3 +1,4 @@
+use globset::{Glob, GlobMatcher};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -40,5 +41,28 @@ impl Index {
             .collect();
 
         return files_list;
+    }
+
+    /// Match the `Index`'s files to the given pattern and return the matches in a `Vec<File>`.
+    pub fn match_files(&self, pattern: &str) -> Vec<File> {
+        let mut matches: Vec<File> = Vec::new();
+
+        let matcher: GlobMatcher = match Glob::new(pattern) {
+            Ok(pattern) => pattern.compile_matcher(),
+            Err(_) => return matches,
+        };
+
+        for (name, tags) in &self.files {
+            if !matcher.is_match(name) {
+                continue;
+            }
+
+            matches.push(File {
+                name: name.clone(),
+                tags: tags.clone(),
+            })
+        }
+
+        return matches;
     }
 }
