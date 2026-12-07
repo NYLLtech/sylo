@@ -12,7 +12,7 @@ from threading import Condition
 from typing import IO, Any
 
 
-def read_message(stream: IO[bytes]) -> Any:
+def read_message(stream: IO[bytes]) -> dict[str, Any] | None:
     headers: dict[str, str] = {}
 
     while True:
@@ -63,10 +63,11 @@ def write_message(stream: IO[bytes], message: Any) -> None:
 
 
 class RpcBridge:
-    def __init__(self, command: list[str], timeout: float):
+    def __init__(self, command: list[str], timeout: float) -> None:
         self.timeout: float = timeout
         self.lock: lock = threading.Lock()
-        self.responses: list[Any] = []
+        self.responses: list[dict[str, Any] | None] = []
+        self.notifications: list[Any] = []
 
         self.process: Popen[bytes] = Popen(
             command,
@@ -89,10 +90,17 @@ class RpcBridge:
                 if not self.process.stdout:
                     break
 
-                response: Any = read_message(self.process.stdout)
+                response: dict[str, Any] | None = read_message(self.process.stdout)
 
                 if response is None:
                     break
+
+                # Server notification.
+                if response.get("id") is None:
+                    self.notifications.append(response)
+                    print(response)
+
+                    continue
 
                 with self.response_ready:
                     self.responses.append(response)
@@ -106,7 +114,7 @@ class RpcBridge:
                 self.responses.append(None)
                 self.response_ready.notify_all()
 
-    def send(self, request: Any) -> Any:
+    def send(self, request: Any) -> dict[str, Any]:
         with self.lock:
             if self.process.poll() is not None:
                 raise RuntimeError("RPC process has exited.")
@@ -129,7 +137,7 @@ class RpcBridge:
 
                     raise TimeoutError("Killed process: RPC response timed out.")
 
-                response: Any = self.responses.pop(0)
+                response: dict[str, Any] | None = self.responses.pop(0)
 
             if response is None:
                 raise RuntimeError('RPC process closed "stdout".')
@@ -165,7 +173,7 @@ def make_handler(bridge: RpcBridge):
                     return
 
                 request: Any = json.loads(self.rfile.read(length))
-                response: Any = bridge.send(request)
+                response: dict[str, Any] = bridge.send(request)
 
                 payload: bytes = json.dumps(
                     response,

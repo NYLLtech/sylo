@@ -1,6 +1,8 @@
 use std::io::{self, BufRead, Write};
 
-use crate::server::outgoing::OutgoingResponse;
+use serde::Serialize;
+
+use crate::server::outgoing::{OutgoingNotification, OutgoingResponse};
 
 pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
     let mut content_length: Option<usize> = None;
@@ -36,7 +38,7 @@ pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(body))
 }
 
-pub fn write_frame(writer: &mut impl Write, response: &OutgoingResponse) -> io::Result<()> {
+pub fn write_frame(writer: &mut impl Write, response: &impl Serialize) -> io::Result<()> {
     let body: Vec<u8> = serde_json::to_vec(response).expect("response serialization cannot fail.");
 
     write!(writer, "Content-Length: {}\r\n\r\n", body.len())?;

@@ -66,3 +66,24 @@ impl OutgoingResponse {
         }
     }
 }
+
+#[derive(Debug, Serialize, PartialEq, Eq, Hash)]
+pub struct OutgoingNotification {
+    #[serde(rename = "jsonrpc")]
+    protocol_version: &'static str,
+
+    method: &'static str,
+
+    #[serde(rename = "params", default, skip_serializing_if = "Option::is_none")]
+    parameters: Option<Value>,
+}
+
+impl OutgoingNotification {
+    pub fn new(method: &'static str, parameters: Option<Value>) -> Self {
+        Self {
+            protocol_version: "2.0",
+            method,
+            parameters,
+        }
+    }
+}

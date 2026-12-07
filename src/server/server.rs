@@ -1,11 +1,14 @@
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 
 use crate::{
     classifier::Matcher,
     index::File,
     server::{
         FILE_NOT_FOUND, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, SERVER_NOT_INITIALIZED,
-        parameters::*, results::*, workspace::Workspace,
+        outgoing::OutgoingNotification, parameters::*, results::*, workspace::Workspace,
     },
 };
 
@@ -24,6 +27,7 @@ pub struct Server {
     lifecycle_state: LifecycleState,
     workspaces: HashMap<u64, Workspace>,
     next_workspace_id: u64,
+    notifications: HashSet<OutgoingNotification>,
 }
 
 impl Server {
@@ -32,7 +36,16 @@ impl Server {
             lifecycle_state: LifecycleState::Uninitialized,
             workspaces: HashMap::new(),
             next_workspace_id: 0,
+            notifications: HashSet::new(),
         }
+    }
+
+    pub fn poll_notifications(&mut self) -> Option<HashSet<OutgoingNotification>> {
+        if self.notifications.is_empty() {
+            return None;
+        }
+
+        Some(self.notifications.drain().collect())
     }
 
     /// Handles a request that expects a response.
@@ -44,6 +57,9 @@ impl Server {
         match (&self.lifecycle_state, method) {
             (LifecycleState::Uninitialized, "initialize") => {
                 self.lifecycle_state = LifecycleState::Running;
+
+                self.notifications
+                    .insert(OutgoingNotification::new("initialized", None));
 
                 Ok(serde_json::to_value(InitializeResult {
                     version: 0,

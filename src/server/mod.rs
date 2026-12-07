@@ -8,6 +8,7 @@ mod workspace;
 
 use crate::server::{
     incoming::IncomingMessage,
+    outgoing::OutgoingNotification,
     server::Server,
     utils::{read_frame, write_frame},
 };
@@ -90,6 +91,12 @@ fn do_server(_path: PathBuf) -> io::Result<i32> {
                 }
             }
         }
+
+        if let Some(notifications) = server.poll_notifications() {
+            for notification in notifications {
+                write_frame(&mut standard_output, &notification)?;
+            }
+        };
     }
 
     Ok(0)
