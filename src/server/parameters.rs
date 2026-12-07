@@ -1,17 +1,17 @@
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
-pub struct WorkspaceOpenParams {
+pub struct WorkspaceOpenParameters {
     pub path: String,
 }
 
 #[derive(Debug, Deserialize)]
-pub struct WorkspaceCloseParams {
+pub struct WorkspaceCloseParameters {
     pub id: u64,
 }
 
 #[derive(Debug, Deserialize)]
-pub struct FilesListParams {
+pub struct FilesListParameters {
     #[serde(rename = "workspaceId")]
     pub workspace_id: u64,
 
@@ -19,7 +19,7 @@ pub struct FilesListParams {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct FilesGetParams {
+pub struct FilesGetParameters {
     #[serde(rename = "workspaceId")]
     pub workspace_id: u64,
 
@@ -27,7 +27,7 @@ pub struct FilesGetParams {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct FilesMatchParams {
+pub struct FilesMatchParameters {
     #[serde(rename = "workspaceId")]
     pub workspace_id: u64,
 
@@ -35,7 +35,7 @@ pub struct FilesMatchParams {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct FilesAddParams {
+pub struct FilesAddParameters {
     #[serde(rename = "workspaceId")]
     pub workspace_id: u64,
 

@@ -24,8 +24,8 @@ impl Index {
         }
     }
 
-    /// Copies `Index` into a new `Vec<File>`.
-    pub fn to_file_vec(&self, required_tags: &Vec<String>) -> Vec<File> {
+    /// List the `Index`'s files that have all of the required tags and return them in a `Vec<File>`.
+    pub fn list_files(&self, required_tags: &Vec<String>) -> Vec<File> {
         let files_list: Vec<File> = self
             .files
             .iter()

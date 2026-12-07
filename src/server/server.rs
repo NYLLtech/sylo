@@ -5,7 +5,7 @@ use crate::{
     index::File,
     server::{
         FILE_NOT_FOUND, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, SERVER_NOT_INITIALIZED,
-        params::*, results::*, workspace::Workspace,
+        parameters::*, results::*, workspace::Workspace,
     },
 };
 
@@ -91,8 +91,30 @@ impl Server {
         }
     }
 
+    pub fn handle_method(
+        &mut self,
+        method: &str,
+        parameters: Value,
+    ) -> Result<Value, ResponseError> {
+        match method {
+            "workspace/open" => self.workspace_open(parameters),
+            "workspace/close" => self.workspace_close(parameters),
+            "files/list" => self.files_list(parameters),
+            "files/get" => self.files_get(parameters),
+            "files/match" => self.files_match(parameters),
+            "files/add" => self.files_add(parameters),
+            "files/remove" => self.files_remove(parameters),
+
+            // TODO: Rest of the methods
+            _ => Err(ResponseError::new(
+                METHOD_NOT_FOUND,
+                format!("method not found: \"{method}\"."),
+            )),
+        }
+    }
+
     pub fn workspace_open(&mut self, parameters: Value) -> Result<Value, ResponseError> {
-        let parameters: WorkspaceOpenParams = serde_json::from_value(parameters)?;
+        let parameters: WorkspaceOpenParameters = serde_json::from_value(parameters)?;
         let mut root: PathBuf = PathBuf::from(&parameters.path);
 
         if let Ok(canonical_root) = root.canonicalize() {
@@ -129,7 +151,7 @@ impl Server {
     }
 
     pub fn workspace_close(&mut self, parameters: Value) -> Result<Value, ResponseError> {
-        let parameters: WorkspaceCloseParams = serde_json::from_value(parameters)?;
+        let parameters: WorkspaceCloseParameters = serde_json::from_value(parameters)?;
 
         let workspace: Workspace = match self.workspaces.remove(&parameters.id) {
             Some(workspace) => workspace,
@@ -141,14 +163,14 @@ impl Server {
         Ok(json!(null))
     }
 
-    fn workspace_from_id(&mut self, id: u64) -> Result<&Workspace, ResponseError> {
+    fn get_workspace(&mut self, id: u64) -> Result<&Workspace, ResponseError> {
         match self.workspaces.get(&id) {
             Some(workspace) => Ok(workspace),
             None => Err(ResponseError::new(INVALID_PARAMS, "invalid workspace ID.")),
         }
     }
 
-    fn workspace_from_id_mut(&mut self, id: u64) -> Result<&mut Workspace, ResponseError> {
+    fn get_workspace_mut(&mut self, id: u64) -> Result<&mut Workspace, ResponseError> {
         match self.workspaces.get_mut(&id) {
             Some(workspace) => Ok(workspace),
             None => Err(ResponseError::new(INVALID_PARAMS, "invalid workspace ID.")),
@@ -156,17 +178,17 @@ impl Server {
     }
 
     pub fn files_list(&mut self, parameters: Value) -> Result<Value, ResponseError> {
-        let parameters: FilesListParams = serde_json::from_value(parameters)?;
-        let workspace: &Workspace = self.workspace_from_id(parameters.workspace_id)?;
+        let parameters: FilesListParameters = serde_json::from_value(parameters)?;
+        let workspace: &Workspace = self.get_workspace(parameters.workspace_id)?;
 
-        let files_list: Vec<File> = workspace.index.to_file_vec(&parameters.tags);
+        let files_list: Vec<File> = workspace.index.list_files(&parameters.tags);
 
         Ok(serde_json::to_value(files_list).unwrap())
     }
 
     pub fn files_get(&mut self, parameters: Value) -> Result<Value, ResponseError> {
-        let parameters: FilesGetParams = serde_json::from_value(parameters)?;
-        let workspace: &Workspace = self.workspace_from_id(parameters.workspace_id)?;
+        let parameters: FilesGetParameters = serde_json::from_value(parameters)?;
+        let workspace: &Workspace = self.get_workspace(parameters.workspace_id)?;
 
         let tags: Vec<String> = match workspace.index.files.get(&parameters.name) {
             Some(tags) => tags.clone(),
@@ -181,8 +203,8 @@ impl Server {
     }
 
     pub fn files_match(&mut self, parameters: Value) -> Result<Value, ResponseError> {
-        let parameters: FilesMatchParams = serde_json::from_value(parameters)?;
-        let workspace: &Workspace = self.workspace_from_id(parameters.workspace_id)?;
+        let parameters: FilesMatchParameters = serde_json::from_value(parameters)?;
+        let workspace: &Workspace = self.get_workspace(parameters.workspace_id)?;
 
         let files_list: Vec<File> = workspace.index.match_files(&parameters.pattern);
 
@@ -190,8 +212,8 @@ impl Server {
     }
 
     pub fn files_add(&mut self, parameters: Value) -> Result<Value, ResponseError> {
-        let parameters: FilesAddParams = serde_json::from_value(parameters)?;
-        let workspace: &mut Workspace = self.workspace_from_id_mut(parameters.workspace_id)?;
+        let parameters: FilesAddParameters = serde_json::from_value(parameters)?;
+        let workspace: &mut Workspace = self.get_workspace_mut(parameters.workspace_id)?;
         let matcher: &Matcher = workspace.get_matcher();
 
         let files: Vec<File> = parameters
@@ -218,8 +240,8 @@ impl Server {
     }
 
     pub fn files_remove(&mut self, parameters: Value) -> Result<Value, ResponseError> {
-        let parameters: FilesAddParams = serde_json::from_value(parameters)?;
-        let workspace: &mut Workspace = self.workspace_from_id_mut(parameters.workspace_id)?;
+        let parameters: FilesAddParameters = serde_json::from_value(parameters)?;
+        let workspace: &mut Workspace = self.get_workspace_mut(parameters.workspace_id)?;
 
         let mut removed_files: Vec<File> = Vec::with_capacity(parameters.names.len());
 
@@ -230,29 +252,5 @@ impl Server {
         }
 
         Ok(serde_json::to_value(removed_files).unwrap())
-    }
-
-    pub fn handle_method(
-        &mut self,
-        method: &str,
-        parameters: Value,
-    ) -> Result<Value, ResponseError> {
-        match method {
-            "workspace/open" => self.workspace_open(parameters),
-            "workspace/close" => self.workspace_close(parameters),
-            "files/list" => self.files_list(parameters),
-            "files/get" => self.files_get(parameters),
-            "files/match" => self.files_match(parameters),
-            "files/add" => self.files_add(parameters),
-            "files/remove" => self.files_remove(parameters),
-
-            // TODO: Methods
-            "ping" => Ok(json!("pong")),
-
-            _ => Err(ResponseError::new(
-                METHOD_NOT_FOUND,
-                format!("method not found: \"{method}\"."),
-            )),
-        }
     }
 }
