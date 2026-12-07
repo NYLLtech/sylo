@@ -150,9 +150,10 @@ pub fn scan(path: PathBuf) {
     println!("Updating index...");
 
     for new_file in scan_result.new_files {
-        index
-            .files
-            .insert(normalize_path(&new_file), matcher.get_tags(new_file));
+        let new_file: String = normalize_path(&new_file);
+        let tags: Vec<String> = matcher.get_tags(&new_file);
+
+        index.files.insert(new_file, tags);
     }
 
     for missing_file in scan_result.missing_files {
