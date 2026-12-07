@@ -217,6 +217,21 @@ impl Server {
         Ok(serde_json::to_value(added_files).unwrap())
     }
 
+    pub fn files_remove(&mut self, parameters: Value) -> Result<Value, ResponseError> {
+        let parameters: FilesAddParams = serde_json::from_value(parameters)?;
+        let workspace: &mut Workspace = self.workspace_from_id_mut(parameters.workspace_id)?;
+
+        let mut removed_files: Vec<File> = Vec::with_capacity(parameters.names.len());
+
+        for name in parameters.names {
+            if let Some(tags) = workspace.index.files.remove(&name) {
+                removed_files.push(File { name, tags });
+            }
+        }
+
+        Ok(serde_json::to_value(removed_files).unwrap())
+    }
+
     pub fn handle_method(
         &mut self,
         method: &str,
@@ -229,6 +244,7 @@ impl Server {
             "files/get" => self.files_get(parameters),
             "files/match" => self.files_match(parameters),
             "files/add" => self.files_add(parameters),
+            "files/remove" => self.files_remove(parameters),
 
             // TODO: Methods
             "ping" => Ok(json!("pong")),
