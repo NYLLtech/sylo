@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 const INDEX_VERSION: u32 = 0;
 
-#[derive(Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Hash, Clone)]
 pub struct File {
     pub name: String,
     pub tags: Vec<String>,

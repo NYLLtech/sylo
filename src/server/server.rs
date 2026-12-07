@@ -1,10 +1,7 @@
-use std::{
-    collections::{BTreeSet, HashMap, HashSet},
-    path::PathBuf,
-    str::FromStr,
-};
+use std::{collections::HashMap, path::PathBuf};
 
 use crate::{
+    classifier::Matcher,
     index::File,
     server::{
         FILE_NOT_FOUND, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, SERVER_NOT_INITIALIZED,
@@ -110,14 +107,14 @@ impl Server {
             return Ok(serde_json::to_value(WorkspaceOpenResult {
                 workspace_id: *id,
                 root,
-                version: workspace.manifest.version,
+                version: workspace.get_manifest().version,
             })
             .unwrap());
         }
 
         let workspace_id: u64 = self.next_workspace_id;
         let workspace: Workspace = Workspace::new(&root);
-        let version: u32 = workspace.manifest.version;
+        let version: u32 = workspace.get_manifest().version;
 
         self.workspaces.insert(workspace_id, workspace);
 
@@ -146,6 +143,13 @@ impl Server {
 
     fn workspace_from_id(&mut self, id: u64) -> Result<&Workspace, ResponseError> {
         match self.workspaces.get(&id) {
+            Some(workspace) => Ok(workspace),
+            None => Err(ResponseError::new(INVALID_PARAMS, "invalid workspace ID.")),
+        }
+    }
+
+    fn workspace_from_id_mut(&mut self, id: u64) -> Result<&mut Workspace, ResponseError> {
+        match self.workspaces.get_mut(&id) {
             Some(workspace) => Ok(workspace),
             None => Err(ResponseError::new(INVALID_PARAMS, "invalid workspace ID.")),
         }
@@ -185,6 +189,34 @@ impl Server {
         Ok(serde_json::to_value(files_list).unwrap())
     }
 
+    pub fn files_add(&mut self, parameters: Value) -> Result<Value, ResponseError> {
+        let parameters: FilesAddParams = serde_json::from_value(parameters)?;
+        let workspace: &mut Workspace = self.workspace_from_id_mut(parameters.workspace_id)?;
+        let matcher: &Matcher = workspace.get_matcher();
+
+        let files: Vec<File> = parameters
+            .names
+            .into_iter()
+            .map(|name| File {
+                name: name.to_string(),
+                tags: matcher.get_tags(name),
+            })
+            .collect();
+
+        let mut added_files: Vec<File> = Vec::with_capacity(files.len());
+
+        for file in files {
+            if workspace.index.files.contains_key(&file.name) {
+                continue;
+            }
+
+            added_files.push(file.clone());
+            workspace.index.files.insert(file.name, file.tags);
+        }
+
+        Ok(serde_json::to_value(added_files).unwrap())
+    }
+
     pub fn handle_method(
         &mut self,
         method: &str,
@@ -196,6 +228,7 @@ impl Server {
             "files/list" => self.files_list(parameters),
             "files/get" => self.files_get(parameters),
             "files/match" => self.files_match(parameters),
+            "files/add" => self.files_add(parameters),
 
             // TODO: Methods
             "ping" => Ok(json!("pong")),

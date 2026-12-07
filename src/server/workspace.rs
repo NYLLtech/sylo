@@ -2,6 +2,7 @@ use std::{fs, path::PathBuf};
 
 use crate::{
     DIRECTORY_NAME, INDEX_FILE_NAME, MANIFEST_FILE_NAME,
+    classifier::Matcher,
     index::Index,
     manifest::Manifest,
     utils::{load_index, load_manifest, write_index, write_manifest},
@@ -9,8 +10,9 @@ use crate::{
 
 pub struct Workspace {
     pub root: PathBuf,
-    pub manifest: Manifest,
+    manifest: Manifest,
     pub index: Index,
+    matcher: Matcher,
 }
 
 impl Workspace {
@@ -20,12 +22,22 @@ impl Workspace {
 
         let manifest: Manifest = load_manifest(&sylo_directory.join(MANIFEST_FILE_NAME));
         let index: Index = load_index(&sylo_directory.join(INDEX_FILE_NAME));
+        let matcher: Matcher = Matcher::new(&manifest);
 
         Workspace {
             root,
             manifest,
             index,
+            matcher,
         }
+    }
+
+    pub fn get_manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    pub fn get_matcher(&self) -> &Matcher {
+        &self.matcher
     }
 
     pub fn write(self) {

@@ -33,3 +33,11 @@ pub struct FilesMatchParams {
 
     pub pattern: String,
 }
+
+#[derive(Debug, Deserialize)]
+pub struct FilesAddParams {
+    #[serde(rename = "workspaceId")]
+    pub workspace_id: u64,
+
+    pub names: Vec<String>,
+}
