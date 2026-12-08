@@ -1,4 +1,6 @@
-use serde::Deserialize;
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize)]
 pub struct WorkspaceOpenParameters {
@@ -34,10 +36,18 @@ pub struct FilesMatchParameters {
     pub pattern: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct FilesAddParameters {
     #[serde(rename = "workspaceId")]
     pub workspace_id: u64,
 
     pub names: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FilesystemRenamedParameters {
+    #[serde(rename = "workspaceId")]
+    pub workspace_id: u64,
+
+    pub files: HashMap<String, String>,
 }

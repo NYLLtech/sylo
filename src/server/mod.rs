@@ -1,3 +1,4 @@
+mod file_watcher;
 mod incoming;
 mod outgoing;
 mod parameters;

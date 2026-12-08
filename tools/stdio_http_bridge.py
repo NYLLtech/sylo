@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import sys
 import argparse
 import json
 import subprocess
@@ -84,6 +85,11 @@ class RpcBridge:
             daemon=True,
         ).start()
 
+        threading.Thread(
+            target=self._read_stderr,
+            daemon=True,
+        ).start()
+
     def _read_stdout(self) -> None:
         try:
             while True:
@@ -113,6 +119,17 @@ class RpcBridge:
             with self.response_ready:
                 self.responses.append(None)
                 self.response_ready.notify_all()
+
+    def _read_stderr(self) -> None:
+        try:
+            while True:
+                if not self.process.stderr:
+                    break
+
+                print(self.process.stderr.read(), file=sys.stderr)
+
+        except Exception as error:  # noqa: BLE001
+            print(f'[RPC] "stderr" reader failed: {error}')
 
     def send(self, request: Any) -> dict[str, Any]:
         with self.lock:

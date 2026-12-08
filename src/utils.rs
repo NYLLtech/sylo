@@ -1,4 +1,8 @@
-use std::{fs, io::Write, path::PathBuf};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 use crate::{INDEX_FILE_NAME, MANIFEST_FILE_NAME, index::Index, manifest::Manifest};
 
@@ -76,6 +80,6 @@ pub fn write_index(index_path: &PathBuf, index: Index) {
     }
 }
 
-pub fn normalize_path(file: &PathBuf) -> String {
+pub fn normalize_path(file: &Path) -> String {
     file.to_string_lossy().to_string().replace('\\', "/")
 }

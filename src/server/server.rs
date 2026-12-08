@@ -1,6 +1,9 @@
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard, mpsc::channel},
+    thread::{self, JoinHandle},
+    time::Duration,
 };
 
 use crate::{
@@ -8,10 +11,15 @@ use crate::{
     index::File,
     server::{
         FILE_NOT_FOUND, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, SERVER_NOT_INITIALIZED,
-        outgoing::OutgoingNotification, parameters::*, results::*, workspace::Workspace,
+        file_watcher::spawn_watcher_thread, outgoing::OutgoingNotification, parameters::*,
+        results::*, workspace::Workspace,
     },
 };
 
+use notify::{
+    Config, Event, EventKind, EventKindMask, PollWatcher, WindowsPathSeparatorStyle,
+    event::CreateKind,
+};
 use serde_json::{Value, json};
 
 use crate::server::outgoing::ResponseError;
@@ -23,29 +31,89 @@ enum LifecycleState {
     ShutdownRequested,
 }
 
+pub struct SharedServerState {
+    pub shutting_down: Arc<RwLock<bool>>, // To avoid sharing "lifecycle_state".
+    pub workspaces: Arc<RwLock<HashMap<u64, Workspace>>>,
+    pub notifications: Arc<Mutex<HashSet<OutgoingNotification>>>,
+}
+
+impl SharedServerState {
+    pub fn new() -> Self {
+        Self {
+            shutting_down: Arc::new(RwLock::new(false)),
+            workspaces: Arc::new(RwLock::new(HashMap::new())),
+            notifications: Arc::new(Mutex::new(HashSet::new())),
+        }
+    }
+
+    pub fn get_shutting_down_lock(&self) -> RwLockReadGuard<'_, bool> {
+        self.shutting_down.read().unwrap()
+    }
+
+    pub fn get_shutting_down_lock_mut(&mut self) -> RwLockWriteGuard<'_, bool> {
+        self.shutting_down.write().unwrap()
+    }
+
+    pub fn get_workspaces_lock(&self) -> RwLockReadGuard<'_, HashMap<u64, Workspace>> {
+        self.workspaces.read().unwrap()
+    }
+
+    pub fn get_workspaces_lock_mut(&mut self) -> RwLockWriteGuard<'_, HashMap<u64, Workspace>> {
+        self.workspaces.write().unwrap()
+    }
+}
+
+#[derive(Debug)]
+pub enum MainThreadMessage {
+    WorkspaceOpened { identifier: u64, root: PathBuf },
+    WorkspaceClosed { identifier: u64, root: PathBuf },
+}
+
 pub struct Server {
     lifecycle_state: LifecycleState,
-    workspaces: HashMap<u64, Workspace>,
     next_workspace_id: u64,
-    notifications: HashSet<OutgoingNotification>,
+    shared_server_state: SharedServerState,
+    specialized_threads: Vec<JoinHandle<()>>,
+    main_thread_message_sender: spmc::Sender<MainThreadMessage>,
 }
 
 impl Server {
     pub fn new() -> Self {
-        Self {
+        let (sender, receiver) = spmc::channel();
+
+        let mut server: Server = Self {
             lifecycle_state: LifecycleState::Uninitialized,
-            workspaces: HashMap::new(),
             next_workspace_id: 0,
-            notifications: HashSet::new(),
-        }
+            shared_server_state: SharedServerState::new(),
+            specialized_threads: Vec::new(),
+            main_thread_message_sender: sender,
+        };
+
+        server.specialized_threads.push(spawn_watcher_thread(
+            &server.shared_server_state,
+            receiver.clone(),
+        ));
+
+        return server;
     }
 
     pub fn poll_notifications(&mut self) -> Option<HashSet<OutgoingNotification>> {
-        if self.notifications.is_empty() {
+        let mut notifications: MutexGuard<HashSet<OutgoingNotification>> =
+            self.shared_server_state.notifications.lock().unwrap();
+
+        if notifications.is_empty() {
             return None;
         }
 
-        Some(self.notifications.drain().collect())
+        Some(notifications.drain().collect())
+    }
+
+    pub fn push_notification(&mut self, notification: OutgoingNotification) {
+        self.shared_server_state
+            .notifications
+            .lock()
+            .unwrap()
+            .insert(notification);
     }
 
     /// Handles a request that expects a response.
@@ -58,8 +126,7 @@ impl Server {
             (LifecycleState::Uninitialized, "initialize") => {
                 self.lifecycle_state = LifecycleState::Running;
 
-                self.notifications
-                    .insert(OutgoingNotification::new("initialized", None));
+                self.push_notification(OutgoingNotification::new("initialized", None));
 
                 Ok(serde_json::to_value(InitializeResult {
                     version: 0,
@@ -78,6 +145,11 @@ impl Server {
 
             (LifecycleState::Running, "shutdown") => {
                 self.lifecycle_state = LifecycleState::ShutdownRequested;
+
+                let mut shutting_down: RwLockWriteGuard<bool> =
+                    self.shared_server_state.get_shutting_down_lock_mut();
+
+                *shutting_down = true;
 
                 Ok(Value::Null)
             }
@@ -137,7 +209,10 @@ impl Server {
             root = canonical_root;
         }
 
-        for (id, workspace) in &self.workspaces {
+        let mut workspaces: RwLockWriteGuard<HashMap<u64, Workspace>> =
+            self.shared_server_state.workspaces.write().unwrap();
+
+        for (id, workspace) in workspaces.iter() {
             if workspace.root != root {
                 continue;
             }
@@ -154,7 +229,14 @@ impl Server {
         let workspace: Workspace = Workspace::new(&root);
         let version: u32 = workspace.get_manifest().version;
 
-        self.workspaces.insert(workspace_id, workspace);
+        workspaces.insert(workspace_id, workspace);
+
+        let _ = self
+            .main_thread_message_sender
+            .send(MainThreadMessage::WorkspaceOpened {
+                identifier: workspace_id,
+                root: root.clone(),
+            });
 
         self.next_workspace_id += 1;
 
@@ -169,25 +251,32 @@ impl Server {
     pub fn workspace_close(&mut self, parameters: Value) -> Result<Value, ResponseError> {
         let parameters: WorkspaceCloseParameters = serde_json::from_value(parameters)?;
 
-        let workspace: Workspace = match self.workspaces.remove(&parameters.id) {
+        let mut workspaces: RwLockWriteGuard<HashMap<u64, Workspace>> =
+            self.shared_server_state.get_workspaces_lock_mut();
+
+        let workspace: Workspace = match workspaces.remove(&parameters.id) {
             Some(workspace) => workspace,
             None => return Err(ResponseError::new(INVALID_PARAMS, "invalid workspace ID.")),
         };
+
+        let _ = self
+            .main_thread_message_sender
+            .send(MainThreadMessage::WorkspaceClosed {
+                identifier: parameters.id,
+                root: workspace.root.clone(),
+            });
 
         workspace.write();
 
         Ok(json!(null))
     }
 
-    fn get_workspace(&mut self, id: u64) -> Result<&Workspace, ResponseError> {
-        match self.workspaces.get(&id) {
-            Some(workspace) => Ok(workspace),
-            None => Err(ResponseError::new(INVALID_PARAMS, "invalid workspace ID.")),
-        }
-    }
-
-    fn get_workspace_mut(&mut self, id: u64) -> Result<&mut Workspace, ResponseError> {
-        match self.workspaces.get_mut(&id) {
+    fn get_workspace<'a>(
+        &self,
+        id: u64,
+        workspaces_lock: &'a RwLockReadGuard<HashMap<u64, Workspace>>,
+    ) -> Result<&'a Workspace, ResponseError> {
+        match workspaces_lock.get(&id) {
             Some(workspace) => Ok(workspace),
             None => Err(ResponseError::new(INVALID_PARAMS, "invalid workspace ID.")),
         }
@@ -195,16 +284,26 @@ impl Server {
 
     pub fn files_list(&mut self, parameters: Value) -> Result<Value, ResponseError> {
         let parameters: FilesListParameters = serde_json::from_value(parameters)?;
-        let workspace: &Workspace = self.get_workspace(parameters.workspace_id)?;
+
+        let workspaces_lock: RwLockReadGuard<HashMap<u64, Workspace>> =
+            self.shared_server_state.get_workspaces_lock();
+
+        let workspace: &Workspace =
+            self.get_workspace(parameters.workspace_id, &workspaces_lock)?;
 
         let files_list: Vec<File> = workspace.index.list_files(&parameters.tags);
 
         Ok(serde_json::to_value(files_list).unwrap())
     }
 
-    pub fn files_get(&mut self, parameters: Value) -> Result<Value, ResponseError> {
+    pub fn files_get(&self, parameters: Value) -> Result<Value, ResponseError> {
         let parameters: FilesGetParameters = serde_json::from_value(parameters)?;
-        let workspace: &Workspace = self.get_workspace(parameters.workspace_id)?;
+
+        let workspaces_lock: RwLockReadGuard<HashMap<u64, Workspace>> =
+            self.shared_server_state.get_workspaces_lock();
+
+        let workspace: &Workspace =
+            self.get_workspace(parameters.workspace_id, &workspaces_lock)?;
 
         let tags: Vec<String> = match workspace.index.files.get(&parameters.name) {
             Some(tags) => tags.clone(),
@@ -220,7 +319,12 @@ impl Server {
 
     pub fn files_match(&mut self, parameters: Value) -> Result<Value, ResponseError> {
         let parameters: FilesMatchParameters = serde_json::from_value(parameters)?;
-        let workspace: &Workspace = self.get_workspace(parameters.workspace_id)?;
+
+        let workspaces_lock: RwLockReadGuard<HashMap<u64, Workspace>> =
+            self.shared_server_state.get_workspaces_lock();
+
+        let workspace: &Workspace =
+            self.get_workspace(parameters.workspace_id, &workspaces_lock)?;
 
         let files_list: Vec<File> = workspace.index.match_files(&parameters.pattern);
 
@@ -229,7 +333,15 @@ impl Server {
 
     pub fn files_add(&mut self, parameters: Value) -> Result<Value, ResponseError> {
         let parameters: FilesAddParameters = serde_json::from_value(parameters)?;
-        let workspace: &mut Workspace = self.get_workspace_mut(parameters.workspace_id)?;
+
+        let mut workspaces_lock: RwLockWriteGuard<HashMap<u64, Workspace>> =
+            self.shared_server_state.get_workspaces_lock_mut();
+
+        let workspace: &mut Workspace = match workspaces_lock.get_mut(&parameters.workspace_id) {
+            Some(workspace) => workspace,
+            None => return Err(ResponseError::new(INVALID_PARAMS, "invalid workspace ID.")),
+        };
+
         let matcher: &Matcher = workspace.get_matcher();
 
         let files: Vec<File> = parameters
@@ -257,7 +369,14 @@ impl Server {
 
     pub fn files_remove(&mut self, parameters: Value) -> Result<Value, ResponseError> {
         let parameters: FilesAddParameters = serde_json::from_value(parameters)?;
-        let workspace: &mut Workspace = self.get_workspace_mut(parameters.workspace_id)?;
+
+        let mut workspaces_lock: RwLockWriteGuard<HashMap<u64, Workspace>> =
+            self.shared_server_state.get_workspaces_lock_mut();
+
+        let workspace: &mut Workspace = match workspaces_lock.get_mut(&parameters.workspace_id) {
+            Some(workspace) => workspace,
+            None => return Err(ResponseError::new(INVALID_PARAMS, "invalid workspace ID.")),
+        };
 
         let mut removed_files: Vec<File> = Vec::with_capacity(parameters.names.len());
 

@@ -1,3 +1,5 @@
+#![feature(iter_array_chunks)] // For src/server/file_watcher.rs
+
 mod classifier;
 mod index;
 mod init;
