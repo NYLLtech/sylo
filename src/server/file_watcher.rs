@@ -180,6 +180,8 @@ fn watch(
             continue;
         };
 
+        eprintln!("{event:?}");
+
         let notification: OutgoingNotification = match event.kind {
             EventKind::Create(CreateKind::File)
             | EventKind::Modify(ModifyKind::Name(RenameMode::To)) => {
@@ -188,7 +190,8 @@ fn watch(
             EventKind::Modify(ModifyKind::Name(RenameMode::Both)) => {
                 filesystem_renamed_notification(workspace_id, workspace_root, event.paths)
             }
-            EventKind::Remove(RemoveKind::Any)
+            EventKind::Remove(RemoveKind::File)
+            | EventKind::Remove(RemoveKind::Any)
             | EventKind::Modify(ModifyKind::Name(RenameMode::From)) => {
                 filesystem_removed_notification(workspace_id, workspace_root, event.paths)
             }
