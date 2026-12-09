@@ -1,10 +1,8 @@
 use std::{
-    collections::{HashMap, HashSet},
-    mem,
+    collections::HashMap,
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard, mpsc::channel},
-    thread::{self, JoinHandle},
-    time::Duration,
+    sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard},
+    thread::JoinHandle,
 };
 
 use crate::{
@@ -17,10 +15,6 @@ use crate::{
     },
 };
 
-use notify::{
-    Config, Event, EventKind, EventKindMask, PollWatcher, WindowsPathSeparatorStyle,
-    event::CreateKind,
-};
 use serde_json::{Value, json};
 
 use crate::server::outgoing::ResponseError;
@@ -35,7 +29,7 @@ enum LifecycleState {
 pub struct SharedServerState {
     pub shutting_down: Arc<RwLock<bool>>, // To avoid sharing "lifecycle_state".
     pub workspaces: Arc<RwLock<HashMap<u64, Workspace>>>,
-    pub notifications: Arc<Mutex<HashSet<OutgoingNotification>>>,
+    pub notifications: Arc<Mutex<Vec<OutgoingNotification>>>,
 }
 
 impl SharedServerState {
@@ -43,7 +37,7 @@ impl SharedServerState {
         Self {
             shutting_down: Arc::new(RwLock::new(false)),
             workspaces: Arc::new(RwLock::new(HashMap::new())),
-            notifications: Arc::new(Mutex::new(HashSet::new())),
+            notifications: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -98,15 +92,15 @@ impl Server {
         return server;
     }
 
-    pub fn poll_notifications(&mut self) -> Option<HashSet<OutgoingNotification>> {
-        let mut notifications: MutexGuard<HashSet<OutgoingNotification>> =
+    pub fn poll_notifications(&mut self) -> Option<Vec<OutgoingNotification>> {
+        let mut notifications: MutexGuard<Vec<OutgoingNotification>> =
             self.shared_server_state.notifications.lock().unwrap();
 
         if notifications.is_empty() {
             return None;
         }
 
-        Some(notifications.drain().collect())
+        Some(notifications.drain(..).collect())
     }
 
     pub fn push_notification(&mut self, notification: OutgoingNotification) {
@@ -114,7 +108,7 @@ impl Server {
             .notifications
             .lock()
             .unwrap()
-            .insert(notification);
+            .push(notification);
     }
 
     /// Handles a request that expects a response.
@@ -154,7 +148,8 @@ impl Server {
 
                 drop(shutting_down);
 
-                mem::take(&mut self.specialized_threads)
+                self.specialized_threads
+                    .drain(..)
                     .into_iter()
                     .for_each(|thread| {
                         thread.join().unwrap();

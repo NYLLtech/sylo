@@ -1,9 +1,8 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, RwLock, mpsc::channel},
     thread::{self, JoinHandle},
-    time::Duration,
 };
 
 use crate::{
@@ -17,8 +16,8 @@ use crate::{
 };
 
 use notify::{
-    Config, Event, EventKind, EventKindMask, PollWatcher, RecommendedWatcher, RecursiveMode,
-    WatchPathConfig, Watcher, WindowsPathSeparatorStyle,
+    Config, Event, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, WatchPathConfig,
+    Watcher,
     event::{CreateKind, ModifyKind, RemoveKind, RenameMode},
 };
 use serde_json::Value;
@@ -99,7 +98,7 @@ fn filesystem_renamed_notification(
 fn watch(
     shutting_down: Arc<RwLock<bool>>,
     workspaces: Arc<RwLock<HashMap<u64, Workspace>>>,
-    notifications: Arc<Mutex<HashSet<OutgoingNotification>>>,
+    notifications: Arc<Mutex<Vec<OutgoingNotification>>>,
     main_thread_message_receiver: Receiver<MainThreadMessage>,
 ) {
     eprintln!("[FILE WATCHER] Thread started.");
@@ -182,20 +181,22 @@ fn watch(
         };
 
         let notification: OutgoingNotification = match event.kind {
-            EventKind::Create(CreateKind::File) => {
+            EventKind::Create(CreateKind::File)
+            | EventKind::Modify(ModifyKind::Name(RenameMode::To)) => {
                 filesystem_added_notification(workspace_id, workspace_root, event.paths)
             }
             EventKind::Modify(ModifyKind::Name(RenameMode::Both)) => {
                 filesystem_renamed_notification(workspace_id, workspace_root, event.paths)
             }
-            EventKind::Remove(RemoveKind::File) => {
+            EventKind::Remove(RemoveKind::Any)
+            | EventKind::Modify(ModifyKind::Name(RenameMode::From)) => {
                 filesystem_removed_notification(workspace_id, workspace_root, event.paths)
             }
             _ => continue,
         };
 
         eprintln!("[FILE WATCHER] Writing notifications");
-        notifications.lock().unwrap().insert(notification);
+        notifications.lock().unwrap().push(notification);
         eprintln!("[FILE WATCHER] Wrote notifications");
     }
 
@@ -208,7 +209,7 @@ pub fn spawn_watcher_thread(
 ) -> JoinHandle<()> {
     let shutting_down: Arc<RwLock<bool>> = shared_server_state.shutting_down.clone();
     let workspaces: Arc<RwLock<HashMap<u64, Workspace>>> = shared_server_state.workspaces.clone();
-    let notifications: Arc<Mutex<HashSet<OutgoingNotification>>> =
+    let notifications: Arc<Mutex<Vec<OutgoingNotification>>> =
         shared_server_state.notifications.clone();
 
     thread::spawn(move || {

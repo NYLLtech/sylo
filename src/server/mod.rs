@@ -9,7 +9,6 @@ mod workspace;
 
 use crate::server::{
     incoming::IncomingMessage,
-    outgoing::OutgoingNotification,
     server::Server,
     utils::{read_frame, write_frame},
 };
