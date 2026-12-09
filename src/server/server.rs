@@ -1,5 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
+    mem,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard, mpsc::channel},
     thread::{self, JoinHandle},
@@ -150,6 +151,14 @@ impl Server {
                     self.shared_server_state.get_shutting_down_lock_mut();
 
                 *shutting_down = true;
+
+                drop(shutting_down);
+
+                mem::take(&mut self.specialized_threads)
+                    .into_iter()
+                    .for_each(|thread| {
+                        thread.join().unwrap();
+                    });
 
                 Ok(Value::Null)
             }
