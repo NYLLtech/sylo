@@ -188,8 +188,8 @@ impl Server {
         parameters: Value,
     ) -> Result<Value, ResponseError> {
         match method {
-            "workspace/open" => self.workspace_open(parameters),
-            "workspace/close" => self.workspace_close(parameters),
+            "workspaces/open" => self.workspaces_open(parameters),
+            "workspaces/close" => self.workspaces_close(parameters),
             "files/list" => self.files_list(parameters),
             "files/get" => self.files_get(parameters),
             "files/match" => self.files_match(parameters),
@@ -204,7 +204,7 @@ impl Server {
         }
     }
 
-    pub fn workspace_open(&mut self, parameters: Value) -> Result<Value, ResponseError> {
+    pub fn workspaces_open(&mut self, parameters: Value) -> Result<Value, ResponseError> {
         let parameters: WorkspaceOpenParameters = serde_json::from_value(parameters)?;
         let mut root: PathBuf = PathBuf::from(&parameters.path);
 
@@ -251,7 +251,7 @@ impl Server {
         .unwrap())
     }
 
-    pub fn workspace_close(&mut self, parameters: Value) -> Result<Value, ResponseError> {
+    pub fn workspaces_close(&mut self, parameters: Value) -> Result<Value, ResponseError> {
         let parameters: WorkspaceCloseParameters = serde_json::from_value(parameters)?;
 
         let mut workspaces: RwLockWriteGuard<HashMap<u64, Workspace>> =
