@@ -200,20 +200,21 @@ fn watch(
 
             match message {
                 MainThreadMessage::WorkspaceOpened { identifier, root } => {
-                    // TODO: Properly handle failures (and periodically retry to watch).
-                    watcher
-                        .watch_with(
-                            &root,
-                            WatchPathConfig::new(RecursiveMode::Recursive)
-                                .with_user_data(identifier),
-                        )
-                        .unwrap();
+                    // TODO: Periodically retry to watch.
+                    if let Err(error) = watcher.watch_with(
+                        &root,
+                        WatchPathConfig::new(RecursiveMode::Recursive).with_user_data(identifier),
+                    ) {
+                        eprintln!("[FILE WATCHER] Failed to watch directory: {error}");
+                    };
 
                     workspaces.insert(identifier, root);
                 }
                 MainThreadMessage::WorkspaceClosed { identifier, root } => {
-                    // TODO: Properly handle failures
-                    watcher.unwatch(&root).unwrap();
+                    if let Err(error) = watcher.unwatch(&root) {
+                        eprintln!("[FILE WATCHER] Failed to unwatch directory: {error}");
+                    };
+
                     workspaces.remove(&identifier);
                 }
             }
