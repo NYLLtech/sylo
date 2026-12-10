@@ -13,7 +13,7 @@ use crate::{
     classifier::Matcher,
     index::Index,
     manifest::Manifest,
-    utils::{load_index, load_manifest, normalize_path, write_index, write_manifest},
+    utils::{load_index, load_manifest, normalize_path, write_index},
 };
 
 #[derive(Debug)]
@@ -151,7 +151,7 @@ pub fn scan(path: PathBuf) {
 
     for new_file in scan_result.new_files {
         let new_file: String = normalize_path(&new_file);
-        let tags: Vec<String> = matcher.get_tags(&new_file);
+        let tags: Vec<String> = matcher.match_name(&new_file);
 
         index.files.insert(new_file, tags);
     }

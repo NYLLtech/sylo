@@ -1,11 +1,8 @@
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, path::Path};
 
 use globset::{Glob, GlobMatcher};
 
-use crate::{manifest::Manifest, utils::normalize_path};
+use crate::manifest::Manifest;
 
 pub struct Matcher {
     pub classifiers: Vec<(GlobMatcher, Vec<String>)>,
@@ -43,7 +40,7 @@ impl Matcher {
         }
     }
 
-    pub fn get_tags(&self, name: impl AsRef<Path>) -> Vec<String> {
+    pub fn match_name(&self, name: impl AsRef<Path>) -> Vec<String> {
         let mut tags: Vec<String> = Vec::new();
 
         for (classifier, tags_classifier) in &self.classifiers {

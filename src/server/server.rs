@@ -6,7 +6,6 @@ use std::{
 };
 
 use crate::{
-    classifier::Matcher,
     index::File,
     server::{
         FILE_NOT_FOUND, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, SERVER_NOT_INITIALIZED,
@@ -346,27 +345,7 @@ impl Server {
             None => return Err(ResponseError::new(INVALID_PARAMS, "invalid workspace ID.")),
         };
 
-        let matcher: &Matcher = workspace.get_matcher();
-
-        let files: Vec<File> = parameters
-            .names
-            .into_iter()
-            .map(|name| File {
-                name: name.to_string(),
-                tags: matcher.get_tags(name),
-            })
-            .collect();
-
-        let mut added_files: Vec<File> = Vec::with_capacity(files.len());
-
-        for file in files {
-            if workspace.index.files.contains_key(&file.name) {
-                continue;
-            }
-
-            added_files.push(file.clone());
-            workspace.index.files.insert(file.name, file.tags);
-        }
+        let added_files: Vec<File> = workspace.add_files(parameters.names);
 
         Ok(serde_json::to_value(added_files).unwrap())
     }
@@ -382,13 +361,7 @@ impl Server {
             None => return Err(ResponseError::new(INVALID_PARAMS, "invalid workspace ID.")),
         };
 
-        let mut removed_files: Vec<File> = Vec::with_capacity(parameters.names.len());
-
-        for name in parameters.names {
-            if let Some(tags) = workspace.index.files.remove(&name) {
-                removed_files.push(File { name, tags });
-            }
-        }
+        let removed_files: Vec<File> = workspace.remove_files(parameters.names);
 
         Ok(serde_json::to_value(removed_files).unwrap())
     }

@@ -2,8 +2,6 @@ use std::io::{self, BufRead, Write};
 
 use serde::Serialize;
 
-use crate::server::outgoing::{OutgoingNotification, OutgoingResponse};
-
 pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
     let mut content_length: Option<usize> = None;
 
