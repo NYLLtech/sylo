@@ -1,7 +1,10 @@
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard},
+    sync::{
+        Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard,
+        atomic::{AtomicBool, Ordering},
+    },
     thread::JoinHandle,
 };
 
@@ -27,7 +30,7 @@ enum LifecycleState {
 }
 
 pub struct SharedServerState {
-    pub shutting_down: Arc<RwLock<bool>>, // To avoid sharing "lifecycle_state".
+    pub shutting_down: Arc<AtomicBool>, // To avoid sharing "lifecycle_state".
     pub workspaces: Arc<RwLock<HashMap<u64, Workspace>>>,
     pub notifications: Arc<Mutex<Vec<OutgoingNotification>>>,
 }
@@ -35,18 +38,15 @@ pub struct SharedServerState {
 impl SharedServerState {
     pub fn new() -> Self {
         Self {
-            shutting_down: Arc::new(RwLock::new(false)),
+            shutting_down: Arc::new(AtomicBool::new(false)),
             workspaces: Arc::new(RwLock::new(HashMap::new())),
             notifications: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
-    pub fn get_shutting_down_lock(&self) -> RwLockReadGuard<'_, bool> {
-        self.shutting_down.read().unwrap()
-    }
-
-    pub fn get_shutting_down_lock_mut(&mut self) -> RwLockWriteGuard<'_, bool> {
-        self.shutting_down.write().unwrap()
+    pub fn set_shutting_down(&mut self, is_shutting_down: bool) {
+        self.shutting_down
+            .store(is_shutting_down, Ordering::Relaxed)
     }
 
     pub fn get_workspaces_lock(&self) -> RwLockReadGuard<'_, HashMap<u64, Workspace>> {
@@ -141,12 +141,7 @@ impl Server {
             (LifecycleState::Running, "shutdown") => {
                 self.lifecycle_state = LifecycleState::ShutdownRequested;
 
-                let mut shutting_down: RwLockWriteGuard<bool> =
-                    self.shared_server_state.get_shutting_down_lock_mut();
-
-                *shutting_down = true;
-
-                drop(shutting_down);
+                self.shared_server_state.set_shutting_down(true);
 
                 self.specialized_threads
                     .drain(..)

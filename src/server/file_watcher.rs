@@ -1,7 +1,11 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, RwLock, mpsc::channel},
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc::channel,
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -156,7 +160,7 @@ const WRITE_DELAY_MS: u64 = 50;
 
 #[inline(always)]
 fn watch(
-    shutting_down: Arc<RwLock<bool>>,
+    shutting_down: Arc<AtomicBool>,
     workspaces: Arc<RwLock<HashMap<u64, Workspace>>>,
     notifications: Arc<Mutex<Vec<OutgoingNotification>>>,
     main_thread_message_receiver: Receiver<MainThreadMessage>,
@@ -183,10 +187,7 @@ fn watch(
     let mut write_deadline: Instant = Instant::now() + Duration::from_millis(WRITE_DELAY_MS);
 
     loop {
-        let is_shutting_down: bool = match shutting_down.read().ok() {
-            Some(shutting_down) => *shutting_down,
-            None => true,
-        };
+        let is_shutting_down: bool = shutting_down.load(Ordering::Relaxed);
 
         if is_shutting_down {
             break;
@@ -295,7 +296,7 @@ pub fn spawn_watcher_thread(
     shared_server_state: &SharedServerState,
     main_thread_message_receiver: Receiver<MainThreadMessage>,
 ) -> JoinHandle<()> {
-    let shutting_down: Arc<RwLock<bool>> = shared_server_state.shutting_down.clone();
+    let shutting_down: Arc<AtomicBool> = shared_server_state.shutting_down.clone();
     let workspaces: Arc<RwLock<HashMap<u64, Workspace>>> = shared_server_state.workspaces.clone();
     let notifications: Arc<Mutex<Vec<OutgoingNotification>>> =
         shared_server_state.notifications.clone();
