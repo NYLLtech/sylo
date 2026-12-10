@@ -23,10 +23,12 @@ use notify::{
 use serde_json::Value;
 use spmc::Receiver;
 
+/// Note: Also strips away any directory from the output.
 #[inline(always)]
 fn paths_into_names(workspace_root: impl AsRef<Path>, paths: Vec<PathBuf>) -> Vec<String> {
     paths
         .into_iter()
+        .filter(|path| !path.is_dir()) // Unverifiable paths will pass through.
         .map(|path| normalize_path(path.strip_prefix(&workspace_root).unwrap()))
         .collect()
 }
@@ -92,6 +94,40 @@ fn filesystem_renamed_notification(
     );
 
     OutgoingNotification::new("filesystem/renamed", parameters)
+}
+
+#[inline(always)]
+fn postprocess_event(mut event: Event) -> Option<Event> {
+    let new_kind: EventKind = match event.kind {
+        EventKind::Modify(ModifyKind::Name(RenameMode::Any)) => {
+            let mut assumed_rename_mode: Option<RenameMode> = None;
+
+            for path in &event.paths {
+                let exists: bool = path.try_exists().ok()?;
+
+                let rename_mode_of_path: RenameMode = if exists {
+                    RenameMode::To
+                } else {
+                    RenameMode::From
+                };
+
+                match (assumed_rename_mode, exists) {
+                    (None, _) => assumed_rename_mode = Some(rename_mode_of_path),
+                    (Some(RenameMode::From), true) => return None,
+                    (Some(RenameMode::To), false) => return None,
+                    _ => unreachable!(),
+                }
+            }
+
+            EventKind::Modify(ModifyKind::Name(assumed_rename_mode?))
+        }
+        EventKind::Remove(RemoveKind::Any) => EventKind::Remove(RemoveKind::File), // This assumption will be later enforced (best-effort but not certain) to be true by "paths_into_names".
+        _ => event.kind,
+    };
+
+    event.kind = new_kind;
+
+    Some(event)
 }
 
 #[inline(always)]
@@ -180,6 +216,12 @@ fn watch(
             continue;
         };
 
+        let event: Event = if let Some(event) = postprocess_event(event) {
+            event
+        } else {
+            continue;
+        };
+
         eprintln!("{event:?}");
 
         let notification: OutgoingNotification = match event.kind {
@@ -191,7 +233,6 @@ fn watch(
                 filesystem_renamed_notification(workspace_id, workspace_root, event.paths)
             }
             EventKind::Remove(RemoveKind::File)
-            | EventKind::Remove(RemoveKind::Any)
             | EventKind::Modify(ModifyKind::Name(RenameMode::From)) => {
                 filesystem_removed_notification(workspace_id, workspace_root, event.paths)
             }
