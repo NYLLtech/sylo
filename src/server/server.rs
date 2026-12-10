@@ -7,6 +7,7 @@ use std::{
 
 use crate::{
     index::File,
+    manifest::Tag,
     server::{
         FILE_NOT_FOUND, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, SERVER_NOT_INITIALIZED,
         file_watcher::spawn_watcher_thread, outgoing::OutgoingNotification, parameters::*,
@@ -134,7 +135,7 @@ impl Server {
 
             (LifecycleState::Uninitialized, _) => Err(ResponseError::new(
                 SERVER_NOT_INITIALIZED,
-                "server has not been initialized.",
+                "Server has not been initialized.",
             )),
 
             (LifecycleState::Running, "shutdown") => {
@@ -159,7 +160,7 @@ impl Server {
 
             (LifecycleState::ShutdownRequested, _) => Err(ResponseError::new(
                 INVALID_REQUEST,
-                "server is shutting down.",
+                "Server is shutting down.",
             )),
 
             (LifecycleState::Running, _) => self.handle_method(method, parameters),
@@ -190,16 +191,24 @@ impl Server {
         match method {
             "workspaces/open" => self.workspaces_open(parameters),
             "workspaces/close" => self.workspaces_close(parameters),
+
             "files/list" => self.files_list(parameters),
             "files/get" => self.files_get(parameters),
             "files/match" => self.files_match(parameters),
             "files/add" => self.files_add(parameters),
             "files/remove" => self.files_remove(parameters),
 
+            "tags/list" => self.tags_list(parameters),
+            "tags/create" => self.tags_create(parameters),
+            "tags/update" => self.tags_update(parameters),
+            "tags/delete" => self.tags_delete(parameters),
+            "tags/assign" => self.tags_assign(parameters),
+            "tags/unassign" => self.tags_unassign(parameters),
+
             // TODO: Rest of the methods
             _ => Err(ResponseError::new(
                 METHOD_NOT_FOUND,
-                format!("method not found: \"{method}\"."),
+                format!("Method not found: \"{method}\"."),
             )),
         }
     }
@@ -259,7 +268,7 @@ impl Server {
 
         let workspace: Workspace = match workspaces.remove(&parameters.id) {
             Some(workspace) => workspace,
-            None => return Err(ResponseError::new(INVALID_PARAMS, "invalid workspace ID.")),
+            None => return Err(ResponseError::new(INVALID_PARAMS, "Invalid workspace ID.")),
         };
 
         let _ = self
@@ -281,7 +290,7 @@ impl Server {
     ) -> Result<&'a Workspace, ResponseError> {
         match workspaces_lock.get(&id) {
             Some(workspace) => Ok(workspace),
-            None => Err(ResponseError::new(INVALID_PARAMS, "invalid workspace ID.")),
+            None => Err(ResponseError::new(INVALID_PARAMS, "Invalid workspace ID.")),
         }
     }
 
@@ -310,7 +319,7 @@ impl Server {
 
         let tags: Vec<String> = match workspace.index.files.get(&parameters.name) {
             Some(tags) => tags.clone(),
-            None => return Err(ResponseError::new(FILE_NOT_FOUND, "file not found.")),
+            None => return Err(ResponseError::new(FILE_NOT_FOUND, "File not found.")),
         };
 
         Ok(serde_json::to_value(File {
@@ -342,7 +351,7 @@ impl Server {
 
         let workspace: &mut Workspace = match workspaces_lock.get_mut(&parameters.workspace_id) {
             Some(workspace) => workspace,
-            None => return Err(ResponseError::new(INVALID_PARAMS, "invalid workspace ID.")),
+            None => return Err(ResponseError::new(INVALID_PARAMS, "Invalid workspace ID.")),
         };
 
         let added_files: Vec<File> = workspace.add_files(parameters.names);
@@ -358,11 +367,109 @@ impl Server {
 
         let workspace: &mut Workspace = match workspaces_lock.get_mut(&parameters.workspace_id) {
             Some(workspace) => workspace,
-            None => return Err(ResponseError::new(INVALID_PARAMS, "invalid workspace ID.")),
+            None => return Err(ResponseError::new(INVALID_PARAMS, "Invalid workspace ID.")),
         };
 
         let removed_files: Vec<File> = workspace.remove_files(parameters.names);
 
         Ok(serde_json::to_value(removed_files).unwrap())
+    }
+
+    pub fn tags_list(&mut self, parameters: Value) -> Result<Value, ResponseError> {
+        let parameters: TagsListParameters = serde_json::from_value(parameters)?;
+
+        let workspaces_lock: RwLockReadGuard<HashMap<u64, Workspace>> =
+            self.shared_server_state.get_workspaces_lock();
+
+        let workspace: &Workspace =
+            self.get_workspace(parameters.workspace_id, &workspaces_lock)?;
+
+        Ok(serde_json::to_value(workspace.get_manifest().list_tags()).unwrap())
+    }
+
+    pub fn tags_create(&mut self, parameters: Value) -> Result<Value, ResponseError> {
+        let parameters: TagsCreateParameters = serde_json::from_value(parameters)?;
+
+        let mut workspaces_lock: RwLockWriteGuard<HashMap<u64, Workspace>> =
+            self.shared_server_state.get_workspaces_lock_mut();
+
+        let workspace: &mut Workspace = match workspaces_lock.get_mut(&parameters.workspace_id) {
+            Some(workspace) => workspace,
+            None => return Err(ResponseError::new(INVALID_PARAMS, "Invalid workspace ID.")),
+        };
+
+        let created_tags: Vec<Tag> = workspace
+            .create_tags(parameters.tags)
+            .map_err(|error| ResponseError::new(INVALID_PARAMS, error))?;
+
+        Ok(serde_json::to_value(created_tags).unwrap())
+    }
+
+    pub fn tags_update(&mut self, parameters: Value) -> Result<Value, ResponseError> {
+        let parameters: TagsUpdateParameters = serde_json::from_value(parameters)?;
+
+        let mut workspaces_lock: RwLockWriteGuard<HashMap<u64, Workspace>> =
+            self.shared_server_state.get_workspaces_lock_mut();
+
+        let workspace: &mut Workspace = match workspaces_lock.get_mut(&parameters.workspace_id) {
+            Some(workspace) => workspace,
+            None => return Err(ResponseError::new(INVALID_PARAMS, "Invalid workspace ID.")),
+        };
+
+        let updated_tags: Vec<Tag> = workspace
+            .update_tags(parameters.tags)
+            .map_err(|error| ResponseError::new(INVALID_PARAMS, error))?;
+
+        Ok(serde_json::to_value(updated_tags).unwrap())
+    }
+
+    pub fn tags_delete(&mut self, parameters: Value) -> Result<Value, ResponseError> {
+        let parameters: TagsDeleteParameters = serde_json::from_value(parameters)?;
+
+        let mut workspaces_lock: RwLockWriteGuard<HashMap<u64, Workspace>> =
+            self.shared_server_state.get_workspaces_lock_mut();
+
+        let workspace: &mut Workspace = match workspaces_lock.get_mut(&parameters.workspace_id) {
+            Some(workspace) => workspace,
+            None => return Err(ResponseError::new(INVALID_PARAMS, "Invalid workspace ID.")),
+        };
+
+        let deleted_tags: Vec<Tag> = workspace
+            .delete_tags(parameters.tags)
+            .map_err(|error| ResponseError::new(INVALID_PARAMS, error))?;
+
+        Ok(serde_json::to_value(deleted_tags).unwrap())
+    }
+
+    pub fn tags_assign(&mut self, parameters: Value) -> Result<Value, ResponseError> {
+        let parameters: TagsAssignParameters = serde_json::from_value(parameters)?;
+
+        let mut workspaces_lock: RwLockWriteGuard<HashMap<u64, Workspace>> =
+            self.shared_server_state.get_workspaces_lock_mut();
+
+        let workspace: &mut Workspace = match workspaces_lock.get_mut(&parameters.workspace_id) {
+            Some(workspace) => workspace,
+            None => return Err(ResponseError::new(INVALID_PARAMS, "Invalid workspace ID.")),
+        };
+
+        let (names, tags) = workspace.assign_tags(parameters.names, parameters.tags);
+
+        Ok(serde_json::to_value(TagsAffectResult { names, tags }).unwrap())
+    }
+
+    pub fn tags_unassign(&mut self, parameters: Value) -> Result<Value, ResponseError> {
+        let parameters: TagsUnassignParameters = serde_json::from_value(parameters)?;
+
+        let mut workspaces_lock: RwLockWriteGuard<HashMap<u64, Workspace>> =
+            self.shared_server_state.get_workspaces_lock_mut();
+
+        let workspace: &mut Workspace = match workspaces_lock.get_mut(&parameters.workspace_id) {
+            Some(workspace) => workspace,
+            None => return Err(ResponseError::new(INVALID_PARAMS, "Invalid workspace ID.")),
+        };
+
+        let (names, tags) = workspace.unassign_tags(parameters.names, parameters.tags);
+
+        Ok(serde_json::to_value(TagsAffectResult { names, tags }).unwrap())
     }
 }

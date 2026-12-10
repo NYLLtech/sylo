@@ -26,7 +26,7 @@ pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
     }
 
     let length: usize = content_length.ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidData, "missing Content-Length header.")
+        io::Error::new(io::ErrorKind::InvalidData, "Missing Content-Length header.")
     })?;
 
     let mut body: Vec<u8> = vec![0; length];
@@ -37,7 +37,7 @@ pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
 }
 
 pub fn write_frame(writer: &mut impl Write, response: &impl Serialize) -> io::Result<()> {
-    let body: Vec<u8> = serde_json::to_vec(response).expect("response serialization cannot fail.");
+    let body: Vec<u8> = serde_json::to_vec(response).expect("Response serialization cannot fail.");
 
     write!(writer, "Content-Length: {}\r\n\r\n", body.len())?;
 

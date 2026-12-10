@@ -24,3 +24,9 @@ pub struct WorkspaceOpenResult {
     pub root: PathBuf,
     pub version: u32,
 }
+
+#[derive(Debug, Serialize)]
+pub struct TagsAffectResult {
+    pub names: Vec<String>,
+    pub tags: Vec<String>,
+}

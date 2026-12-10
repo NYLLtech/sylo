@@ -2,6 +2,8 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::manifest::Tag;
+
 #[derive(Debug, Deserialize)]
 pub struct WorkspaceOpenParameters {
     pub path: String,
@@ -42,6 +44,54 @@ pub struct FilesAddParameters {
     pub workspace_id: u64,
 
     pub names: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TagsListParameters {
+    #[serde(rename = "workspaceId")]
+    pub workspace_id: u64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TagsCreateParameters {
+    #[serde(rename = "workspaceId")]
+    pub workspace_id: u64,
+
+    pub tags: Vec<Tag>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TagsUpdateParameters {
+    #[serde(rename = "workspaceId")]
+    pub workspace_id: u64,
+
+    pub tags: Vec<Tag>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TagsDeleteParameters {
+    #[serde(rename = "workspaceId")]
+    pub workspace_id: u64,
+
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TagsAssignParameters {
+    #[serde(rename = "workspaceId")]
+    pub workspace_id: u64,
+
+    pub names: Vec<String>,
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TagsUnassignParameters {
+    #[serde(rename = "workspaceId")]
+    pub workspace_id: u64,
+
+    pub names: Vec<String>,
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
