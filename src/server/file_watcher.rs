@@ -3,6 +3,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, RwLock, mpsc::channel},
     thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
 use crate::{
@@ -23,13 +24,18 @@ use notify::{
 use serde_json::Value;
 use spmc::Receiver;
 
+#[inline(always)]
+fn path_into_name(workspace_root: impl AsRef<Path>, path: PathBuf) -> String {
+    normalize_path(path.strip_prefix(&workspace_root).unwrap())
+}
+
 /// Note: Also strips away any directory from the output.
 #[inline(always)]
 fn paths_into_names(workspace_root: impl AsRef<Path>, paths: Vec<PathBuf>) -> Vec<String> {
     paths
         .into_iter()
         .filter(|path| !path.is_dir()) // Unverifiable paths will pass through.
-        .map(|path| normalize_path(path.strip_prefix(&workspace_root).unwrap()))
+        .map(|path| path_into_name(&workspace_root, path))
         .collect()
 }
 
@@ -38,8 +44,12 @@ fn filesystem_added_notification(
     workspace_id: u64,
     workspace_root: impl AsRef<Path>,
     paths: Vec<PathBuf>,
-) -> OutgoingNotification {
+) -> Option<OutgoingNotification> {
     let names: Vec<String> = paths_into_names(workspace_root, paths);
+
+    if names.is_empty() {
+        return None;
+    }
 
     let parameters: Option<Value> = Some(
         serde_json::to_value(FilesAddParameters {
@@ -49,7 +59,7 @@ fn filesystem_added_notification(
         .unwrap(),
     );
 
-    OutgoingNotification::new("filesystem/added", parameters)
+    Some(OutgoingNotification::new("filesystem/added", parameters))
 }
 
 #[inline(always)]
@@ -57,8 +67,12 @@ fn filesystem_removed_notification(
     workspace_id: u64,
     workspace_root: impl AsRef<Path>,
     paths: Vec<PathBuf>,
-) -> OutgoingNotification {
+) -> Option<OutgoingNotification> {
     let names: Vec<String> = paths_into_names(workspace_root, paths);
+
+    if names.is_empty() {
+        return None;
+    }
 
     let parameters: Option<Value> = Some(
         serde_json::to_value(FilesAddParameters {
@@ -68,7 +82,7 @@ fn filesystem_removed_notification(
         .unwrap(),
     );
 
-    OutgoingNotification::new("filesystem/removed", parameters)
+    Some(OutgoingNotification::new("filesystem/removed", parameters))
 }
 
 #[inline(always)]
@@ -76,14 +90,22 @@ fn filesystem_renamed_notification(
     workspace_id: u64,
     workspace_root: impl AsRef<Path>,
     paths: Vec<PathBuf>,
-) -> OutgoingNotification {
-    let names: Vec<String> = paths_into_names(workspace_root, paths);
-
-    let files: HashMap<String, String> = names
+) -> Option<OutgoingNotification> {
+    let files: HashMap<String, String> = paths
         .into_iter()
         .array_chunks::<2>()
-        .map(|[old_name, new_name]| (old_name, new_name))
+        .filter(|[_, new_path]| !new_path.is_dir())
+        .map(|[old_path, new_path]| {
+            (
+                path_into_name(&workspace_root, old_path),
+                path_into_name(&workspace_root, new_path),
+            )
+        })
         .collect();
+
+    if files.is_empty() {
+        return None;
+    }
 
     let parameters: Option<Value> = Some(
         serde_json::to_value(FilesystemRenamedParameters {
@@ -93,7 +115,7 @@ fn filesystem_renamed_notification(
         .unwrap(),
     );
 
-    OutgoingNotification::new("filesystem/renamed", parameters)
+    Some(OutgoingNotification::new("filesystem/renamed", parameters))
 }
 
 #[inline(always)]
@@ -130,6 +152,8 @@ fn postprocess_event(mut event: Event) -> Option<Event> {
     Some(event)
 }
 
+const WRITE_DELAY_MS: u64 = 50;
+
 #[inline(always)]
 fn watch(
     shutting_down: Arc<RwLock<bool>>,
@@ -152,7 +176,11 @@ fn watch(
         EventKindMask::CREATE | EventKindMask::REMOVE | EventKindMask::MODIFY_NAME,
     );
 
-    let mut watcher = RecommendedWatcher::new(sender, watcher_configuration).unwrap();
+    let mut watcher: RecommendedWatcher =
+        RecommendedWatcher::new(sender, watcher_configuration).unwrap();
+
+    let mut pending_notifications: Vec<OutgoingNotification> = Vec::new();
+    let mut write_deadline: Instant = Instant::now() + Duration::from_millis(WRITE_DELAY_MS);
 
     loop {
         let is_shutting_down: bool = match shutting_down.read().ok() {
@@ -193,6 +221,21 @@ fn watch(
             eprintln!("[FILE WATCHER] Workspaces: {:?}", workspaces);
         }
 
+        if Instant::now() >= write_deadline {
+            write_deadline = Instant::now() + Duration::from_millis(WRITE_DELAY_MS);
+
+            if !pending_notifications.is_empty() {
+                eprintln!("[FILE WATCHER] Writing notifications");
+
+                notifications
+                    .lock()
+                    .unwrap()
+                    .append(&mut pending_notifications);
+
+                eprintln!("[FILE WATCHER] Wrote notifications");
+            }
+        }
+
         let event: Result<Event, notify::Error> = if let Some(event) = receiver.try_recv().ok() {
             event
         } else {
@@ -224,7 +267,7 @@ fn watch(
 
         eprintln!("{event:?}");
 
-        let notification: OutgoingNotification = match event.kind {
+        let notification: Option<OutgoingNotification> = match event.kind {
             EventKind::Create(CreateKind::File)
             | EventKind::Modify(ModifyKind::Name(RenameMode::To)) => {
                 filesystem_added_notification(workspace_id, workspace_root, event.paths)
@@ -239,9 +282,9 @@ fn watch(
             _ => continue,
         };
 
-        eprintln!("[FILE WATCHER] Writing notifications");
-        notifications.lock().unwrap().push(notification);
-        eprintln!("[FILE WATCHER] Wrote notifications");
+        if let Some(notification) = notification {
+            pending_notifications.push(notification);
+        }
     }
 
     eprintln!("[FILE WATCHER] Thread stopped.");
